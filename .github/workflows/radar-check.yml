@@ -24,10 +24,13 @@ jobs:
       - name: Search parsing
         if: always()
         run: |
+          python3 radar.py --live > results.json
           python3 - <<'PY'
-          from main import search_ddg
-          rows = search_ddg("配送有限公司 日结骑手 招聘", max_results=5)
-          print("Parsed search results:", len(rows))
+          import json
+          rows = json.load(open("results.json"))
+          print("Unique records:", len(rows))
+          for row in rows[:5]:
+              print("Sample:", row["date"], row["title"][:90])
           if not rows:
-              raise SystemExit("Search returned no usable results")
+              raise SystemExit("No usable sources")
           PY
