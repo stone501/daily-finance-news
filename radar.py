@@ -42,22 +42,55 @@ def news(query):
     return rows
 
 
+def triage(title):
+    if re.search("经纪人佣金|足球|代办|哪家好|排行榜|平台推荐|海外卖家|泰国", title):
+        return "noise"
+    if re.search("云账户|众薪|好活科技|薪福社", title):
+        return "competitor"
+    if re.search("中标|成交|结果公告|终止|流标|更正|废标", title):
+        return "market"
+    if re.search("灵活用工|灵工结算|佣金结算|骑手配送", title) and re.search(
+            "采购|招标|询价|征集|比选|招募|遴选", title):
+        return "review"
+    return "other"
+
+
 def collect_live():
-    from main import search_ddg
-    from contextlib import redirect_stdout
+    import time
+    from collections import Counter
+    from urllib.error import HTTPError
+    queries = ['"灵活用工" (采购 OR 招标 OR 成交 OR 询价)',
+               '"云账户" OR "众薪" OR "好活科技" OR "薪福社"',
+               '"佣金结算" OR "灵工结算" OR "骑手配送"']
+    groups = Counter()
+    seen = set()
     rows = []
-    for query in ["灵活用工", "云账户 OR 好活科技 OR 众薪", "骑手 招募", "达人 佣金"]:
+    for i, query in enumerate(queries):
+        if i:
+            time.sleep(5)
         try:
             batch = news(query)
-            print(query, "RSS", len(batch), file=sys.stderr)
-            rows.extend(batch)
-        except Exception as e:
-            print(query, "coverage_error", str(e), file=sys.stderr)
-    with redirect_stdout(sys.stderr):
-        for query in QUERIES:
-            batch = search_ddg(query, max_results=5)
-            print(query, "DDG", len(batch))
-            rows.extend(batch)
+        except Exception as exc:
+            print("coverage_error", query, str(exc), file=sys.stderr)
+            if isinstance(exc, HTTPError) and exc.code == 429:
+                break
+            continue
+        print("RSS", query, len(batch), file=sys.stderr)
+        for row in batch:
+            title = row["title"]
+            key = re.sub(r"\W", "", title.rsplit(" - ", 1)[0])
+            if key in seen:
+                continue
+            seen.add(key)
+            group = triage(title)
+            groups[group] += 1
+            if group != "noise":
+                print("REVIEW", group, row["date"], title[:110], file=sys.stderr)
+            if group in ("review", "market", "competitor"):
+                rows.append(dict(row, category=group))
+    print("GROUPS", dict(groups), file=sys.stderr)
+    if seen and not rows:
+        print("No matching titles in available sources", file=sys.stderr)
     return rows
 
 
@@ -112,7 +145,7 @@ def rank(rows, today):
         topic = sum(w for w, pat in [(30, "政策|处罚|清退|调整"), (25, rules[3][2]),
                      (20, "争议|欠薪|补税|佣金|日结")] if re.search(pat, s))
         topic += 15 * ("近期" in hits) + 10 * urlsplit(url).hostname.endswith(".gov.cn")
-        item = dict(title=title, company=company, date=row.get("date"), url=url,
+        item = dict(category=row.get("category"), title=title, company=company, date=row.get("date"), url=url,
                     score=score, topic=topic, evidence=hits, reasons=reasons,
                     candidate=not reasons, snippet=row.get("snippet", ""))
         key = url, company
@@ -122,6 +155,10 @@ def rank(rows, today):
 
 
 def test():
+    assert triage("足球经纪人佣金") == "noise"
+    assert triage("灵活用工采购结果公告") == "market"
+    assert triage("灵活用工公开采购") == "review"
+    assert triage("云账户招募变化") == "competitor"
     today = date(2026, 12, 30)
     base = dict(DEMO[0], date=today.isoformat(), verified=True)
     result = rank([base, dict(base, url=base["url"]+"?utm_source=x")], today)
