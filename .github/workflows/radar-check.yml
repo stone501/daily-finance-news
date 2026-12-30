@@ -1,0 +1,36 @@
+name: Radar connectivity check
+on:
+  push:
+    branches: ['feature/opportunity-radar-20261230']
+    paths: ['watch.py', 'radar.py', '.github/workflows/radar-check.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Offline checks
+        run: |
+          python3 watch.py test
+          python3 radar.py --test
+      - name: Apple lookup
+        if: always()
+        run: python3 watch.py poll
+      - name: Search parsing
+        if: always()
+        run: |
+          python3 radar.py --live > results.json
+          python3 - <<'PY'
+          import json
+          rows = json.load(open("results.json"))
+          print("Unique records:", len(rows))
+          for row in rows[:5]:
+              print("Sample:", row["date"], row["title"][:90])
+          if not rows:
+              raise SystemExit("No usable sources")
+          PY
