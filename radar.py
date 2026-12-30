@@ -59,12 +59,11 @@ def collect_live():
     import time
     from collections import Counter
     from urllib.error import HTTPError
-    queries = ['"灵活用工" (采购 OR 招标 OR 成交 OR 询价)',
-               '"云账户" OR "众薪" OR "好活科技" OR "薪福社"',
-               '"佣金结算" OR "灵工结算" OR "骑手配送"']
+    queries = ["灵活用工", "云账户", "灵活用工服务采购"]
     groups = Counter()
     seen = set()
     rows = []
+    completed = 0
     for i, query in enumerate(queries):
         if i:
             time.sleep(5)
@@ -75,6 +74,7 @@ def collect_live():
             if isinstance(exc, HTTPError) and exc.code == 429:
                 break
             continue
+        completed += 1
         print("RSS", query, len(batch), file=sys.stderr)
         for row in batch:
             title = row["title"]
@@ -88,7 +88,13 @@ def collect_live():
                 print("REVIEW", group, row["date"], title[:110], file=sys.stderr)
             if group in ("review", "market", "competitor"):
                 rows.append(dict(row, category=group))
+            elif group == "other" and re.search("灵活用工|配送服务|佣金结算|骑手配送", title):
+                rows.append(dict(row, category="context"))
     print("GROUPS", dict(groups), file=sys.stderr)
+    if completed < len(queries):
+        print("Incomplete coverage", completed, file=sys.stderr)
+    if not seen:
+        sys.exit("No source records; check coverage")
     if seen and not rows:
         print("No matching titles in available sources", file=sys.stderr)
     return rows
@@ -179,8 +185,6 @@ if __name__ == "__main__":
         sys.exit()
     if mode == "--live":
         rows = collect_live()
-        if not rows:
-            sys.exit("采集返回空结果，请检查搜索服务。")
     elif mode == "--demo":
         rows = DEMO
     else:
