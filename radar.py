@@ -20,6 +20,47 @@ DEMO = [
 ]
 
 
+def news(query):
+    import xml.etree.ElementTree as ET
+    from email.utils import parsedate_to_datetime
+    from urllib.parse import urlencode
+    from urllib.request import urlopen
+    url = "https://news.google.com/rss/search?" + urlencode(
+        dict(q=query+" when:30d", hl="zh-CN", gl="CN", ceid="CN:zh-Hans"))
+    with urlopen(url, timeout=12) as stream:
+        root = ET.fromstring(stream.read(3000000))
+    rows = []
+    for item in root.findall("./channel/item")[:20]:
+        title = item.findtext("title") or ""
+        link = item.findtext("link") or ""
+        if not title or not link:
+            continue
+        day = parsedate_to_datetime(item.findtext("pubDate")).astimezone(
+            timezone(timedelta(hours=8))).date()
+        rows.append(dict(title=title, url=link, date=day.isoformat(),
+                         publisher=item.findtext("source"), channel="news"))
+    return rows
+
+
+def collect_live():
+    from main import search_ddg
+    from contextlib import redirect_stdout
+    rows = []
+    for query in ["灵活用工", "云账户 OR 好活科技 OR 众薪", "骑手 招募", "达人 佣金"]:
+        try:
+            batch = news(query)
+            print(query, "RSS", len(batch), file=sys.stderr)
+            rows.extend(batch)
+        except Exception as e:
+            print(query, "coverage_error", str(e), file=sys.stderr)
+    with redirect_stdout(sys.stderr):
+        for query in QUERIES:
+            batch = search_ddg(query, max_results=5)
+            print(query, "DDG", len(batch))
+            rows.extend(batch)
+    return rows
+
+
 def canonical(url):
     p = urlsplit(url.strip())
     if p.scheme not in ("http", "https") or not p.hostname or p.username:
@@ -100,10 +141,7 @@ if __name__ == "__main__":
         test()
         sys.exit()
     if mode == "--live":
-        from contextlib import redirect_stdout
-        from main import search_ddg
-        with redirect_stdout(sys.stderr):
-            rows = [r for q in QUERIES for r in search_ddg(q, max_results=5)]
+        rows = collect_live()
         if not rows:
             sys.exit("采集返回空结果，请检查搜索服务。")
     elif mode == "--demo":
